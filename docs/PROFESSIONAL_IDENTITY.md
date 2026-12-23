@@ -25,5 +25,6 @@ This phase adds the data and API foundation for musician identity and organizati
 - `POST /api/v1/organizations/:id/members`
 - `GET /api/v1/verification/me`
 - `POST /api/v1/verification/me`
+- `POST /api/v1/verification/:recordId/review` (admin or super admin only; status must be `Approved` or `Rejected`)
 
 These endpoints are intentionally lightweight and suitable for the initial profile milestone.

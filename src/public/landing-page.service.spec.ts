@@ -66,6 +66,7 @@ describe('LandingPageService', () => {
     expect(opportunityFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         status: 'Open',
+        visibility: 'Public',
         AND: expect.arrayContaining([
           expect.objectContaining({ OR: [{ deadline: null }, { deadline: { gte: expect.any(Date) } }] }),
           expect.objectContaining({ OR: [{ eventDate: null }, { eventDate: { gte: expect.any(Date) } }] }),

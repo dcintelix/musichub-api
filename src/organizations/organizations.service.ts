@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { OpportunityVisibility, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -41,7 +41,7 @@ export class OrganizationsService {
         socialLinks: true,
         createdAt: true,
         owner: { select: { id: true, fullName: true, username: true, avatarMediaId: true, avatarUrl: true } },
-        _count: { select: { opportunities: { where: { status: 'Open' } } } },
+        _count: { select: { opportunities: { where: { status: 'Open', visibility: OpportunityVisibility.Public } } } },
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -83,12 +83,12 @@ export class OrganizationsService {
       include: {
         owner: { select: { id: true, fullName: true, username: true, avatarMediaId: true, avatarUrl: true } },
         opportunities: {
-          where: { status: 'Open' },
+          where: { status: 'Open', visibility: OpportunityVisibility.Public },
           include: { organizer: { select: { id: true, fullName: true, username: true, avatarMediaId: true, avatarUrl: true } } },
           orderBy: { createdAt: 'desc' },
           take: 20,
         },
-        _count: { select: { opportunities: { where: { status: 'Open' } } } },
+        _count: { select: { opportunities: { where: { status: 'Open', visibility: OpportunityVisibility.Public } } } },
       },
     });
 
@@ -116,6 +116,7 @@ export class OrganizationsService {
     email?: string;
     phone?: string;
   }) {
+    await this.assertOrganizationAccount(userId);
     const name = data.name.trim();
     if (!name) {
       throw new BadRequestException('Organization name is required.');
@@ -164,8 +165,20 @@ export class OrganizationsService {
   }
 
   async assertCanManage(userId: string, organizationId: string) {
+    await this.assertOrganizationAccount(userId);
     if (!await this.canManage(userId, organizationId)) {
       throw new ForbiddenException('You do not have permission to manage this organization.');
+    }
+  }
+
+  private async assertOrganizationAccount(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { accountType: true },
+    });
+    if (!user) throw new ForbiddenException('A valid organization account is required.');
+    if (user.accountType !== 'EventOrganizer') {
+      throw new ForbiddenException('Only EventOrganizer accounts can manage organizations.');
     }
   }
 

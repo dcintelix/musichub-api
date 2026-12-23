@@ -85,6 +85,21 @@ Open the API docs at:
 
 `GET /api/v1/health`
 
+## Membership payments
+
+Membership payments use the backend-only `FLW_SECRET_KEY`, `FLW_SECRET_HASH`, `FLW_BASE_URL`,
+`FLW_REDIRECT_URL`, and `FLW_CURRENCY` settings documented in `.env.example`. Never add payment
+secrets to frontend environment variables. Configure the provider webhook to call
+`POST /api/v1/membership/webhook` and use the same secret hash in the provider dashboard and backend.
+
+Deploy database changes with `npx prisma migrate deploy`. The additive migration seeds editable
+Musician and Organizer defaults and gives existing active accounts grandfathered membership access.
+Before go-live, confirm that Rwanda Mobile Money and the required MTN/Airtel channels are enabled in
+the provider account. The application does not create automatic recurring charges; members authorize
+each payment themselves.
+
+See `docs/API.md` for user and administrator membership routes.
+
 ## Notes
 
 This project is intentionally structured as a modular monolith for the first production-ready backend phase.

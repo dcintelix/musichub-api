@@ -1,6 +1,8 @@
 import { Body, Controller, Delete, Get, Param, ParseArrayPipe, Post, Patch, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { BookingPreference, SkillLevel } from '@prisma/client';
 import { ProfilesService } from './profiles.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -72,7 +74,7 @@ class CreateProfileDto {
 
   @IsOptional()
   @IsIn(['OpenToBooking', 'InquireFirst', 'NotAvailable'])
-  bookingPreference?: string;
+  bookingPreference?: BookingPreference;
 }
 
 class AvailabilityItemDto {
@@ -135,6 +137,53 @@ class InstrumentAssociationDto {
   yearsExperience?: number;
 }
 
+class DiscoverProfilesQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  instrumentId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  professionId?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  genreId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  location?: string;
+
+  @IsOptional()
+  @IsIn(['OpenToBooking', 'InquireFirst', 'NotAvailable'])
+  bookingPreference?: BookingPreference;
+
+  @IsOptional()
+  @IsIn(['Beginner', 'Intermediate', 'Advanced', 'Professional'])
+  skillLevel?: SkillLevel;
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  verified?: 'true' | 'false';
+
+  @IsOptional()
+  @IsUUID('4')
+  cursor?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  limit = 20;
+}
+
 @ApiTags('profiles')
 @Controller('profiles')
 export class ProfilesController {
@@ -143,6 +192,21 @@ export class ProfilesController {
   @Get()
   async discover(@Query('search') search?: string) {
     return this.profilesService.discoverProfiles(search);
+  }
+
+  @Get('discovery')
+  async discoverPaginated(@Query() query: DiscoverProfilesQueryDto) {
+    return this.profilesService.discoverProfilesPaginated(query);
+  }
+
+  @Get('organization-discovery')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  async discoverForOrganization(
+    @CurrentUser() user: User,
+    @Query() query: DiscoverProfilesQueryDto,
+  ) {
+    return this.profilesService.discoverForOrganization(user.id, query);
   }
 
   @Get('me')

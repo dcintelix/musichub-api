@@ -16,7 +16,13 @@
     "test:cov": "jest --coverage",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
+    "db:reset": "prisma migrate --reset",
+    "db:prod": "prisma migrate deploy",
+    "db:push": "prisma db push",
     "db:studio": "prisma studio",
+    "seed": "prisma db seed"
+  },
+  "prisma": {
     "seed": "ts-node prisma/seed.ts"
   },
   "dependencies": {

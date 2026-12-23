@@ -1,9 +1,90 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BookingPreference, Prisma, SkillLevel } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+type ProfileDiscoveryFilters = {
+  search?: string;
+  instrumentId?: string;
+  professionId?: string;
+  genreId?: string;
+  location?: string;
+  bookingPreference?: BookingPreference;
+  skillLevel?: SkillLevel;
+  verified?: 'true' | 'false';
+  cursor?: string;
+  limit?: number;
+};
+
+const discoverySelect = {
+  id: true,
+  stageName: true,
+  headline: true,
+  biography: true,
+  city: true,
+  district: true,
+  province: true,
+  country: true,
+  experience: true,
+  skillLevel: true,
+  socialLinks: true,
+  customGenres: true,
+  bookingPreference: true,
+  user: {
+    select: {
+      id: true,
+      fullName: true,
+      username: true,
+      avatarMediaId: true,
+      avatarUrl: true,
+      professions: { include: { profession: { select: { id: true, name: true } } } },
+      instruments: { include: { instrument: { select: { id: true, name: true } } } },
+      genres: { include: { genre: { select: { id: true, name: true } } } },
+      availability: {
+        where: { isAvailable: true },
+        select: { dayOfWeek: true, startTime: true, endTime: true, timezone: true },
+      },
+      portfolioItems: {
+        select: { id: true, title: true, description: true, mediaUrl: true, sortOrder: true },
+        orderBy: { sortOrder: 'asc' },
+      },
+      verificationRecords: {
+        where: { status: 'Approved' },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  },
+} satisfies Prisma.MusicianProfileSelect;
 
 @Injectable()
 export class ProfilesService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async discoverForOrganization(userId: string, filters: ProfileDiscoveryFilters) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        accountType: true,
+        organizationMemberships: {
+          where: { status: 'Active', organization: { isActive: true } },
+          select: { id: true },
+          take: 1,
+        },
+        ownedOrganizations: {
+          where: { isActive: true },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+    if (!user || user.accountType !== 'EventOrganizer') {
+      throw new ForbiddenException('Only EventOrganizer accounts can discover musicians in the organization portal.');
+    }
+    if (!user.organizationMemberships.length && !user.ownedOrganizations.length) {
+      throw new ForbiddenException('An active organization membership is required to discover musicians.');
+    }
+    return this.discoverProfilesPaginated(filters);
+  }
 
   async discoverProfiles(search?: string) {
     const term = search?.trim();
@@ -48,6 +129,124 @@ export class ProfilesService {
       orderBy: { updatedAt: 'desc' },
       take: 50,
     });
+  }
+
+  async discoverProfilesPaginated(filters: ProfileDiscoveryFilters) {
+    const term = filters.search?.trim();
+    const location = filters.location?.trim();
+    const conditions: Prisma.MusicianProfileWhereInput[] = [];
+
+    if (term) {
+      conditions.push({
+        OR: [
+          { stageName: { contains: term, mode: 'insensitive' } },
+          { headline: { contains: term, mode: 'insensitive' } },
+          { city: { contains: term, mode: 'insensitive' } },
+          { district: { contains: term, mode: 'insensitive' } },
+          { user: { is: { fullName: { contains: term, mode: 'insensitive' } } } },
+          { user: { is: { username: { contains: term, mode: 'insensitive' } } } },
+          {
+            user: {
+              is: {
+                instruments: {
+                  some: { instrument: { name: { contains: term, mode: 'insensitive' } } },
+                },
+              },
+            },
+          },
+          {
+            user: {
+              is: {
+                professions: {
+                  some: { profession: { name: { contains: term, mode: 'insensitive' } } },
+                },
+              },
+            },
+          },
+          {
+            user: {
+              is: {
+                genres: {
+                  some: { genre: { name: { contains: term, mode: 'insensitive' } } },
+                },
+              },
+            },
+          },
+        ],
+      });
+    }
+
+    if (filters.instrumentId) {
+      conditions.push({ user: { is: { instruments: { some: { instrumentId: filters.instrumentId } } } } });
+    }
+    if (filters.professionId) {
+      conditions.push({ user: { is: { professions: { some: { professionId: filters.professionId } } } } });
+    }
+    if (filters.genreId) {
+      conditions.push({ user: { is: { genres: { some: { genreId: filters.genreId } } } } });
+    }
+    if (location) {
+      conditions.push({
+        OR: [
+          { city: { contains: location, mode: 'insensitive' } },
+          { district: { contains: location, mode: 'insensitive' } },
+          { province: { contains: location, mode: 'insensitive' } },
+          { country: { contains: location, mode: 'insensitive' } },
+        ],
+      });
+    }
+    if (filters.bookingPreference) {
+      conditions.push({ bookingPreference: filters.bookingPreference });
+    }
+    if (filters.skillLevel) {
+      conditions.push({ skillLevel: filters.skillLevel });
+    }
+    if (filters.verified === 'true') {
+      conditions.push({ user: { is: { verificationRecords: { some: { status: 'Approved' } } } } });
+    } else if (filters.verified === 'false') {
+      conditions.push({ user: { is: { verificationRecords: { none: { status: 'Approved' } } } } });
+    }
+
+    const where: Prisma.MusicianProfileWhereInput = {
+      visibility: 'Public',
+      user: { is: { status: 'Active', deletedAt: null } },
+      ...(conditions.length ? { AND: conditions } : {}),
+    };
+    const limit = filters.limit ?? 20;
+
+    if (filters.cursor) {
+      const cursorProfile = await this.prisma.musicianProfile.findFirst({
+        where: { AND: [where, { id: filters.cursor }] },
+        select: { id: true },
+      });
+      if (!cursorProfile) {
+        throw new BadRequestException('The musician discovery cursor is invalid.');
+      }
+    }
+
+    const results = await this.prisma.musicianProfile.findMany({
+      where,
+      select: discoverySelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
+      take: limit + 1,
+    });
+    const hasMore = results.length > limit;
+    const page = results.slice(0, limit);
+    const items = page.map(({ user, ...profile }) => {
+      const { verificationRecords, ...publicUser } = user;
+      return {
+        ...profile,
+        user: publicUser,
+        isVerified: verificationRecords.length > 0,
+      };
+    });
+
+    return {
+      items,
+      nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+      hasMore,
+    };
   }
 
   async getMyProfile(userId: string) {

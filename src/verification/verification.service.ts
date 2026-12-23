@@ -23,7 +23,7 @@ export class VerificationService {
     });
   }
 
-  async review(recordId: string, data: { status: string; notes?: string; reviewedBy?: string }) {
+  async review(recordId: string, data: { status: string; notes?: string }, reviewerId: string) {
     const record = await this.prisma.verificationRecord.findUnique({ where: { id: recordId } });
     if (!record) {
       throw new NotFoundException('Verification record not found.');
@@ -34,7 +34,7 @@ export class VerificationService {
       data: {
         status: data.status,
         notes: data.notes ?? record.notes,
-        reviewedBy: data.reviewedBy ?? record.reviewedBy,
+        reviewedBy: reviewerId,
         reviewedAt: new Date(),
       },
     });

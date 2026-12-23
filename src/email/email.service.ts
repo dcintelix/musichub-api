@@ -66,4 +66,32 @@ export class EmailService {
       throw new ServiceUnavailableException('Could not send the password reset email. Please try again.');
     }
   }
+
+  async sendMembershipReminder(email: string, name: string, message: string): Promise<boolean> {
+    if (!this.resend) return false;
+
+    const appUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3001');
+    const membershipUrl = `${appUrl.replace(/\/$/, '')}/app/membership`;
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    })[character] ?? character);
+    const safeName = escapeHtml(name);
+    const safeMessage = escapeHtml(message);
+    const { error } = await this.resend.emails.send({
+      from: this.configService.get<string>('EMAIL_FROM', 'no-reply@example.com'),
+      to: email,
+      subject: 'Your Rwanda Music Hub membership',
+      html: `<p>Hello ${safeName},</p><p>${safeMessage}</p><p><a href="${membershipUrl}">View your membership</a></p>`,
+      text: `Hello ${name}, ${message} View your membership: ${membershipUrl}`,
+    });
+
+    if (error) {
+      throw new ServiceUnavailableException('Could not send the membership reminder.');
+    }
+    return true;
+  }
 }

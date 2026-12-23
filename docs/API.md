@@ -10,6 +10,58 @@ The API is mounted under `/api/v1`.
 - `POST /api/v1/auth/refresh`
 - `GET /api/v1/auth/me`
 
+## Activation and membership
+
+Users may sign in after email verification and finish onboarding before activation. Completing
+onboarding activates the account for free. Marketplace routes remain subject to the configured trial
+or membership access rules. Existing active accounts retain grandfathered access.
+
+New-account access order:
+
+1. Register and verify the six-digit email code. Unverified accounts cannot use authenticated API routes.
+2. Sign in, select an account type, and complete onboarding.
+3. Completing onboarding activates the account without an activation payment.
+4. If the administrator has enabled a free trial, activation starts the account-type-specific trial
+   and grants only its configured features. After it expires, an active monthly membership is
+   required when subscriptions are enabled.
+
+The activation endpoint can be used to activate a completed account without payment. Activation fee
+settings no longer restrict access. With trials disabled, an activated user must purchase a
+membership before accessing subscription-protected features.
+
+User routes:
+
+- `GET /api/v1/membership/status` — current account, trial, subscription, plan and activation status.
+- `POST /api/v1/membership/activation` — activates the completed account without a payment request.
+- `POST /api/v1/membership/subscriptions` with `{ "planId": "...", "method": "MTN" | "Airtel", "phoneNumber": "..." }`.
+- `POST /api/v1/membership/payments/:reference/verify` — re-checks a payment with the provider.
+- `GET /api/v1/membership/payments` — caller's payment history.
+- `POST /api/v1/membership/webhook` — provider webhook; compares `verif-hash` and independently verifies its transaction.
+
+Administrator routes (admin or super admin):
+
+- `GET /api/v1/membership/admin/overview`
+- `GET /api/v1/membership/admin/settings` and `PATCH /api/v1/membership/admin/settings` — per-account trial, reminders,
+  subscription price/duration, grace period, feature access and plan settings.
+- `GET /api/v1/membership/admin/payments?q=:term&status=:status`
+- `GET /api/v1/membership/admin/users?q=:term`
+- `GET /api/v1/membership/admin/users/:userId`
+- `POST /api/v1/membership/admin/users/:userId/actions` with an audited action, required reason, and
+  optional membership duration.
+
+All payment amounts and account type are resolved by the backend. A successful response from the
+provider or a browser redirect does not activate access; the transaction must match its stored
+reference, user, purpose, exact amount and currency after independent verification. Configure
+`FLW_SECRET_KEY`, `FLW_SECRET_HASH`, `FLW_BASE_URL`, `FLW_REDIRECT_URL`, and `FLW_CURRENCY` in the
+backend environment only. The Rwanda charge flow uses RWF and requires the appropriate mobile-money
+channels to be enabled in the provider account. Each charge includes the required unique `order_id`;
+the provider may return its authorization redirect in top-level `meta.authorization` without a
+`data` object. See [Flutterwave's Rwanda Mobile Money API](https://developer.flutterwave.com/api/charge/rwanda-mobile-money).
+The customer completes any PIN or one-time-code challenge on the secure payment/mobile-network
+authorization screen; Rwanda Music Hub must never collect or store those credentials. A payment stays
+pending until the server independently verifies the provider transaction (or a signed webhook is
+independently verified). A user must authorize each charge; automatic renewal is not implemented.
+
 ## User endpoints
 
 - `GET /api/v1/users/me/preferences`
@@ -27,6 +79,7 @@ Follow endpoints are limited to active users with public musician profiles. Save
 ## Profiles endpoints
 
 - `GET /api/v1/profiles?search=:term` (public musician discovery; public profiles only)
+- `GET /api/v1/profiles/discovery` (public filtered discovery; supports `search`, `instrumentId`, `professionId`, `genreId`, `location`, `bookingPreference`, `skillLevel`, `verified`, `cursor`, and `limit`; returns `{ items, nextCursor, hasMore }`)
 - `GET /api/v1/profiles/me`
 - `POST /api/v1/profiles`
 - `PATCH /api/v1/profiles/me`
@@ -88,16 +141,23 @@ The web client uses the multipart endpoint (15 MB maximum; JPEG, PNG, WebP, MP3,
 - `DELETE /api/v1/groups/:groupId`
 - `GET /api/v1/opportunities`
 - `GET /api/v1/opportunities/:opportunityId`
+- `GET /api/v1/opportunities/mine` (authenticated; opportunities managed by the caller)
+- `GET /api/v1/opportunities/manage/:opportunityId` (authenticated; owner/organization manager only)
+- `GET /api/v1/opportunities/pending-review` (admin or super admin)
 - `GET /api/v1/opportunities/:opportunityId/applications/me`
 - `POST /api/v1/opportunities/:opportunityId/applications` with optional `{ "coverLetter": "..." }`
 - `DELETE /api/v1/opportunities/:opportunityId/applications/me` (withdraw a pending application)
 - `GET /api/v1/opportunities/:opportunityId/applications` (organizer only)
 - `PATCH /api/v1/opportunities/:opportunityId/applications/:applicationId` with `{ "status": "Accepted" | "Rejected" }` (organizer only)
-- `POST /api/v1/opportunities`
+- `POST /api/v1/opportunities` (supports category, gospel/secular type, visibility, musician count, skill/role/instrument/genre requirements, and payment arrangement)
+- `POST /api/v1/opportunities/:opportunityId/submit` (owner/organization manager; submits a draft or rejected listing)
+- `PATCH /api/v1/opportunities/:opportunityId/review` with `{ "status": "Approved" | "Rejected", "notes?": "..." }` (admin or super admin)
 - `PATCH /api/v1/opportunities/:opportunityId`
 - `DELETE /api/v1/opportunities/:opportunityId`
 
 Group joining is immediate; group owners are added as members when they create a group. Opportunity applications are unique per applicant and opportunity. Applicants can withdraw pending applications and reapply; organizers can review pending applications.
+
+Opportunity categories, music type (`Gospel`, `Secular`, or `Both`), role/instrument/genre requirements, experience level, musician count, payment arrangement, requirements, and visibility are persisted with each listing. Public discovery and applications include only public, open opportunities. New unverified publishers are queued for admin review; approved personal publishers and verified organizations may publish immediately. Drafts remain private until submitted. The migration also moves previously open listings from unverified publishers into the review queue. Each admin decision is recorded in moderation history and notifies the organizer.
 
 Socket.IO uses the default namespace. Authenticate the handshake with an access token using either
 `Authorization: Bearer <token>` or `{ auth: { token: '<token>' } }`. The server validates conversation

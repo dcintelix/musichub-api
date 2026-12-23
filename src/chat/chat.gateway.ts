@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { MessageType } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { MessagingService } from '../messaging/messaging.service';
+import { MembershipService } from '../membership/membership.service';
 
 @WebSocketGateway({
   cors: {
@@ -27,6 +28,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     private readonly messagingService: MessagingService,
     private readonly jwtService: JwtService,
+    private readonly membershipService: MembershipService,
   ) {}
 
   notifyUser(userId: string, notification: { id: string; type: string; content: string; actionUrl?: string | null }) {
@@ -35,6 +37,18 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   private conversationRoom(conversationId: string) {
     return `conversation:${conversationId}`;
+  }
+
+  private async canUseChat(client: Socket) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !(await this.membershipService.canAccessFeature(userId, 'messaging'))) {
+      for (const room of client.rooms) {
+        if (room.startsWith('conversation:')) client.leave(room);
+      }
+      client.emit('membership-required', { message: 'Your membership is no longer active. Choose a plan to continue.' });
+      return false;
+    }
+    return true;
   }
 
   private getAuthToken(client: Socket): string | null {
@@ -77,7 +91,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.connectedUsers.set(userId, sockets);
   }
 
-  handleConnection(client: Socket) {
+  async handleConnection(client: Socket) {
     const token = this.getAuthToken(client);
     if (!token) {
       client.emit('auth-error', { message: 'Missing bearer token.' });
@@ -85,20 +99,29 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
 
+    let userId: string;
     try {
       const payload = this.jwtService.verify<{ sub?: string }>(token);
       if (!payload.sub) {
         throw new Error('Access token has no subject.');
       }
-
-      client.data.userId = payload.sub;
-      client.join(`user:${payload.sub}`);
-      this.registerUserPresence(payload.sub, client.id);
-      client.emit('connected', { status: 'ok', userId: payload.sub });
+      userId = payload.sub;
     } catch {
       client.emit('auth-error', { message: 'Invalid or expired token.' });
       client.disconnect();
+      return;
     }
+
+    if (!(await this.membershipService.canAccessFeature(userId, 'messaging'))) {
+      client.emit('auth-error', { message: 'Activate your account or choose a membership plan to use messages.' });
+      client.disconnect();
+      return;
+    }
+
+    client.data.userId = userId;
+    client.join(`user:${userId}`);
+    this.registerUserPresence(userId, client.id);
+    client.emit('connected', { status: 'ok', userId });
   }
 
   handleDisconnect(client: Socket) {
@@ -113,7 +136,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string },
   ) {
-    if (!client.data.userId || !payload?.conversationId) {
+    if (!client.data.userId || !payload?.conversationId || !(await this.canUseChat(client))) {
       client.emit('join-error', { message: 'Unauthorized or invalid payload.' });
       return;
     }
@@ -145,7 +168,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string },
   ) {
-    if (!client.data.userId || !payload?.conversationId ||
+    if (!(await this.canUseChat(client)) || !client.data.userId || !payload?.conversationId ||
       !client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return;
     }
@@ -162,7 +185,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string },
   ) {
-    if (!client.data.userId || !payload?.conversationId ||
+    if (!(await this.canUseChat(client)) || !client.data.userId || !payload?.conversationId ||
       !client.rooms.has(this.conversationRoom(payload.conversationId))) {
       return;
     }
@@ -175,13 +198,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   @SubscribeMessage('voice-recording')
-  handleVoiceRecording(
+  async handleVoiceRecording(
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string; isRecording: boolean },
   ) {
     const userId = client.data.userId as string | undefined;
     if (
       !userId ||
+      !(await this.canUseChat(client)) ||
       !payload?.conversationId ||
       typeof payload.isRecording !== 'boolean' ||
       !client.rooms.has(this.conversationRoom(payload.conversationId))
@@ -201,7 +225,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { conversationId: string },
   ) {
-    if (!client.data.userId || !payload?.conversationId) {
+    if (!client.data.userId || !payload?.conversationId || !(await this.canUseChat(client))) {
       client.emit('read-error', { message: 'Invalid payload.' });
       return;
     }
@@ -233,6 +257,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const userId = client.data.userId as string | undefined;
     if (
       !userId ||
+      !(await this.canUseChat(client)) ||
       !payload?.conversationId ||
       !Array.isArray(payload.messageIds) ||
       payload.messageIds.length === 0 ||
@@ -266,7 +291,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() payload: { conversationId: string; type?: MessageType; content?: string },
   ) {
     const userId = client.data.userId as string | undefined;
-    if (!userId || !payload?.conversationId || !payload?.content) {
+    if (!userId || !payload?.conversationId || !payload?.content || !(await this.canUseChat(client))) {
       client.emit('message-error', { message: 'Invalid payload.' });
       return;
     }

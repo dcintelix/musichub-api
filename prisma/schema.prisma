@@ -9,10 +9,54 @@ datasource db {
 
 enum UserStatus {
   PendingVerification
+  PendingActivation
   Active
   Suspended
   Banned
   Deactivated
+}
+
+enum MarketplacePaymentPurpose {
+  AccountActivation
+  MonthlySubscription
+}
+
+enum MarketplacePaymentStatus {
+  Initiating
+  Pending
+  Successful
+  Failed
+  Cancelled
+  Expired
+}
+
+enum MarketplacePaymentMethod {
+  MTN
+  Airtel
+}
+
+enum AccountMembershipStatus {
+  Trialing
+  AwaitingPayment
+  Active
+  Expired
+  Cancelled
+  Suspended
+}
+
+enum MembershipReminderType {
+  TrialEnding
+  TrialExpired
+  SubscriptionEnding
+  SubscriptionExpired
+}
+
+enum MembershipAdminActionType {
+  ManualActivation
+  GrantComplimentaryMembership
+  ExtendMembership
+  SuspendAccess
+  RestoreAccess
 }
 
 enum ProfileVisibility {
@@ -86,17 +130,109 @@ enum MembershipRole {
 
 enum OpportunityApplicationStatus {
   Pending
+  Reviewed
+  Shortlisted
+  AuditionInvited
+  InterviewInvited
+  InformationRequested
+  OfferExtended
+  OfferAccepted
+  OfferDeclined
   Accepted
   Rejected
   Withdrawn
 }
 
+enum ApplicationEventType {
+  Audition
+  Interview
+}
+
+enum ApplicationEventStatus {
+  Invited
+  Accepted
+  Declined
+  RescheduleRequested
+  Completed
+  Cancelled
+}
+
+enum ApplicationOfferStatus {
+  Pending
+  Accepted
+  Declined
+  Withdrawn
+  Expired
+  BookingCreated
+}
+
+enum OpportunityCategory {
+  Gig
+  WeddingPrivateEvent
+  ConcertFestival
+  WorshipTeam
+  BandPosition
+  Employment
+  StudioSession
+  Teaching
+  Collaboration
+  Other
+}
+
+enum MusicOpportunityType {
+  Gospel
+  Secular
+  Both
+}
+
+enum OpportunityPaymentType {
+  Paid
+  Negotiable
+  UnpaidCollaboration
+  NotDisclosed
+}
+
+enum OpportunityVisibility {
+  Public
+  Private
+}
+
 enum BookingStatus {
   Pending
+  Negotiating
+  AwaitingConfirmation
+  Confirmed
+  InProgress
+  CompletionPending
   Accepted
   Declined
   Cancelled
   Completed
+  Expired
+  Disputed
+}
+
+enum BookingDirection {
+  DirectRequest
+  OrganizationToMusician
+  MusicianToOrganization
+  OpportunityOffer
+}
+
+enum BookingTermsStatus {
+  Pending
+  Accepted
+  Declined
+}
+
+enum BookingPaymentStatus {
+  NotPaid
+  DepositPending
+  DepositPaid
+  PartiallyPaid
+  FullyPaid
+  Refunded
+  PaymentDisputed
 }
 
 enum PostType {
@@ -146,76 +282,243 @@ enum NotificationType {
   BookingCancellation
   Review
   CommunityAnnouncement
+  Membership
 }
 
 model User {
-  id                    String     @id @default(uuid()) @db.Uuid
-  fullName              String
-  username              String     @unique
-  email                 String     @unique
-  phone                 String?
-  avatarUrl             String?
-  passwordHash          String
-  accountType           String     @default("Musician")
-  accountTypeSelectedAt DateTime?
-  onboardingStep        Int        @default(1)
-  onboardingCompletedAt DateTime?
-  avatarMediaId         String?    @db.Uuid
-  status                UserStatus @default(PendingVerification)
-  emailVerifiedAt       DateTime?
-  phoneVerifiedAt       DateTime?
-  lastSeenAt            DateTime?
-  createdAt             DateTime   @default(now())
-  updatedAt             DateTime   @updatedAt
-  deletedAt             DateTime?
+  id                         String     @id @default(uuid()) @db.Uuid
+  fullName                   String
+  username                   String     @unique
+  email                      String     @unique
+  phone                      String?
+  avatarUrl                  String?
+  passwordHash               String
+  accountType                String     @default("Musician")
+  accountTypeSelectedAt      DateTime?
+  onboardingStep             Int        @default(1)
+  onboardingCompletedAt      DateTime?
+  avatarMediaId              String?    @db.Uuid
+  status                     UserStatus @default(PendingVerification)
+  activatedAt                DateTime?
+  activationPaymentReference String?
+  emailVerifiedAt            DateTime?
+  phoneVerifiedAt            DateTime?
+  lastSeenAt                 DateTime?
+  createdAt                  DateTime   @default(now())
+  updatedAt                  DateTime   @updatedAt
+  deletedAt                  DateTime?
 
-  roles                   UserRole[]
-  sessions                UserSession[]
-  refreshTokens           RefreshToken[]
-  emailTokens             EmailVerificationToken[]
-  passwordResetTokens     PasswordResetToken[]
-  preferences             UserPreference?
-  blockedUsers            UserBlock[]              @relation("BlockedUsers")
-  blockedByUsers          UserBlock[]              @relation("BlockedByUsers")
-  profile                 MusicianProfile?
-  mediaAssets             MediaAsset[]
-  ownedOrganizations      Organization[]
-  professions             MusicianProfession[]
-  instruments             MusicianInstrument[]
-  genres                  MusicianGenre[]
-  availability            MusicianAvailability[]
-  portfolioItems          PortfolioItem[]
-  profileRates            ProfileRate[]
-  profileLocation         ProfileLocation?
-  organizationMemberships OrganizationMember[]
-  verificationRecords     VerificationRecord[]
-  verificationDocuments   VerificationDocument[]
-  createdCommunities      Community[]              @relation("CommunityOwner")
-  communityMemberships    CommunityMember[]
-  posts                   Post[]                   @relation("PostAuthor")
-  comments                Comment[]                @relation("CommentAuthor")
-  postReactions           PostReaction[]           @relation("PostReactions")
-  commentReactions        CommentReaction[]        @relation("CommentReactions")
-  pollVotes               PollVote[]
-  postReports             PostReport[]             @relation("PostReportReporter")
-  conversationMemberships ConversationMember[]     @relation("UserConversationMembership")
-  sentMessages            Message[]                @relation("MessageSender")
-  messageReactions        MessageReaction[]        @relation("MessageReactionAuthor")
-  notifications           Notification[]           @relation("UserNotifications")
-  ownedGroups             MusicGroup[]             @relation("MusicGroupOwner")
-  groupMemberships        MusicGroupMember[]
-  hostedOpportunities     Opportunity[]            @relation("OpportunityOrganizer")
-  opportunityApplications OpportunityApplication[]
-  bookingRequestsSent     BookingRequest[]         @relation("BookingRequester")
-  bookingRequestsReceived BookingRequest[]         @relation("BookingMusician")
-  savedOpportunities      SavedOpportunity[]
-  following               UserFollow[]             @relation("UserFollowing")
-  followers               UserFollow[]             @relation("UserFollowers")
-  messageReceipts         MessageReceipt[]         @relation("MessageReceiptRecipient")
+  roles                        UserRole[]
+  sessions                     UserSession[]
+  refreshTokens                RefreshToken[]
+  emailTokens                  EmailVerificationToken[]
+  passwordResetTokens          PasswordResetToken[]
+  preferences                  UserPreference?
+  blockedUsers                 UserBlock[]                    @relation("BlockedUsers")
+  blockedByUsers               UserBlock[]                    @relation("BlockedByUsers")
+  profile                      MusicianProfile?
+  mediaAssets                  MediaAsset[]
+  ownedOrganizations           Organization[]
+  professions                  MusicianProfession[]
+  instruments                  MusicianInstrument[]
+  genres                       MusicianGenre[]
+  availability                 MusicianAvailability[]
+  portfolioItems               PortfolioItem[]
+  profileRates                 ProfileRate[]
+  profileLocation              ProfileLocation?
+  organizationMemberships      OrganizationMember[]
+  verificationRecords          VerificationRecord[]
+  verificationDocuments        VerificationDocument[]
+  createdCommunities           Community[]                    @relation("CommunityOwner")
+  communityMemberships         CommunityMember[]
+  posts                        Post[]                         @relation("PostAuthor")
+  comments                     Comment[]                      @relation("CommentAuthor")
+  postReactions                PostReaction[]                 @relation("PostReactions")
+  commentReactions             CommentReaction[]              @relation("CommentReactions")
+  pollVotes                    PollVote[]
+  postReports                  PostReport[]                   @relation("PostReportReporter")
+  conversationMemberships      ConversationMember[]           @relation("UserConversationMembership")
+  sentMessages                 Message[]                      @relation("MessageSender")
+  messageReactions             MessageReaction[]              @relation("MessageReactionAuthor")
+  notifications                Notification[]                 @relation("UserNotifications")
+  ownedGroups                  MusicGroup[]                   @relation("MusicGroupOwner")
+  groupMemberships             MusicGroupMember[]
+  hostedOpportunities          Opportunity[]                  @relation("OpportunityOrganizer")
+  opportunityModerationActions OpportunityModerationHistory[] @relation("OpportunityModerationModerator")
+  opportunityApplications      OpportunityApplication[]
+  applicationActivities        OpportunityApplicationActivity[] @relation("ApplicationActivityActor")
+  applicationNotesAuthored     OpportunityApplicationNote[] @relation("ApplicationNoteAuthor")
+  applicationEventsCreated    OpportunityApplicationEvent[] @relation("ApplicationEventCreator")
+  informationRequestsCreated  OpportunityInformationRequest[] @relation("ApplicationInformationRequester")
+  applicationOffersCreated    OpportunityApplicationOffer[] @relation("ApplicationOfferCreator")
+  bookingRequestsSent          BookingRequest[]               @relation("BookingRequester")
+  bookingRequestsReceived      BookingRequest[]               @relation("BookingMusician")
+  bookingsFromApplications     BookingRequest[]               @relation("BookingOfferInitiator")
+  bookingTermsAuthored         BookingTermsVersion[]           @relation("BookingTermsActor")
+  bookingTermsResponses        BookingTermsVersion[]           @relation("BookingTermsResponder")
+  bookingStatusActions         BookingStatusHistory[]          @relation("BookingStatusActor")
+  bookingPaymentsRecorded      BookingPayment[]                @relation("BookingPaymentRecorder")
+  bookingCancellations         BookingCancellation[]           @relation("BookingCancellationActor")
+  bookingCompletionsReported   BookingCompletion[]             @relation("BookingCompletionReporter")
+  bookingDisputesReported      BookingDispute[]                 @relation("BookingDisputeReporter")
+  bookingReviewsWritten        BookingReview[]                  @relation("BookingReviewAuthor")
+  bookingReviewsReceived       BookingReview[]                  @relation("BookingReviewTarget")
+  savedOpportunities           SavedOpportunity[]
+  following                    UserFollow[]                   @relation("UserFollowing")
+  followers                    UserFollow[]                   @relation("UserFollowers")
+  messageReceipts              MessageReceipt[]               @relation("MessageReceiptRecipient")
+  membership                   Membership?
+  payments                     MarketplacePayment[]           @relation("MarketplacePaymentOwner")
+  membershipSettingsUpdated    MembershipSettings[]           @relation("MembershipSettingsUpdatedBy")
+  membershipPlansUpdated       MembershipPlan[]               @relation("MembershipPlanUpdatedBy")
+  membershipActionsAsAdmin     MembershipAdminAction[]        @relation("MembershipAdmin")
+  membershipActionsReceived    MembershipAdminAction[]        @relation("MembershipSubject")
 
   @@index([email])
   @@index([username])
   @@index([status])
+  @@index([createdAt, accountType])
+  @@index([lastSeenAt])
+}
+
+model MembershipSettings {
+  id                           String   @id @default(uuid()) @db.Uuid
+  accountType                  String   @unique
+  activationFeeEnabled         Boolean  @default(true)
+  activationFee                Decimal  @db.Decimal(12, 2)
+  currency                     String   @default("RWF")
+  freeTrialEnabled             Boolean  @default(true)
+  trialDurationDays            Int      @default(30)
+  trialFeatureAccess           Json
+  trialReminderDays            Int[]    @default([7, 1])
+  subscriptionEnabled          Boolean  @default(true)
+  gracePeriodDays              Int      @default(0)
+  limitedAccessAfterExpiration Boolean  @default(true)
+  renewalReminderDays          Int[]    @default([7, 1])
+  updatedById                  String?  @db.Uuid
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
+
+  updatedBy User? @relation("MembershipSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([updatedById])
+}
+
+model MembershipPlan {
+  id            String   @id @default(uuid()) @db.Uuid
+  accountType   String
+  name          String
+  description   String?
+  amount        Decimal  @db.Decimal(12, 2)
+  currency      String   @default("RWF")
+  durationDays  Int      @default(30)
+  benefits      String[] @default([])
+  featureAccess Json
+  isActive      Boolean  @default(true)
+  displayOrder  Int      @default(0)
+  updatedById   String?  @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  updatedBy   User?                @relation("MembershipPlanUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  memberships Membership[]
+  payments    MarketplacePayment[]
+
+  @@unique([accountType, name])
+  @@index([accountType, isActive, displayOrder])
+  @@index([updatedById])
+}
+
+model Membership {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  userId                 String                  @unique @db.Uuid
+  accountType            String
+  status                 AccountMembershipStatus @default(AwaitingPayment)
+  trialEnabled           Boolean                 @default(false)
+  trialDurationDays      Int?
+  trialStartedAt         DateTime?
+  trialEndsAt            DateTime?
+  planId                 String?                 @db.Uuid
+  currentPeriodStartedAt DateTime?
+  currentPeriodEndsAt    DateTime?
+  gracePeriodDays        Int                     @default(0)
+  legacyAccess           Boolean                 @default(false)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan      MembershipPlan?      @relation(fields: [planId], references: [id], onDelete: SetNull)
+  payments  MarketplacePayment[]
+  reminders MembershipReminder[]
+
+  @@index([status, trialEndsAt])
+  @@index([status, currentPeriodEndsAt])
+}
+
+model MarketplacePayment {
+  id                       String                    @id @default(uuid()) @db.Uuid
+  userId                   String                    @db.Uuid
+  membershipId             String?                   @db.Uuid
+  planId                   String?                   @db.Uuid
+  purpose                  MarketplacePaymentPurpose
+  status                   MarketplacePaymentStatus  @default(Initiating)
+  method                   MarketplacePaymentMethod
+  amount                   Decimal                   @db.Decimal(12, 2)
+  currency                 String                    @default("RWF")
+  reference                String                    @unique
+  providerTransactionId    String?                   @unique
+  providerReference        String?
+  authorizationUrl         String?
+  planNameSnapshot         String?
+  planDurationDaysSnapshot Int?
+  periodStartedAt          DateTime?
+  periodEndsAt             DateTime?
+  verifiedAt               DateTime?
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+
+  user       User            @relation("MarketplacePaymentOwner", fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership?     @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  plan       MembershipPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([userId, purpose, status])
+  @@index([status, createdAt])
+  @@index([status, verifiedAt])
+  @@index([membershipId])
+  @@index([planId])
+}
+
+model MembershipReminder {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  membershipId       String                 @db.Uuid
+  type               MembershipReminderType
+  periodEndsAt       DateTime
+  daysBefore         Int
+  notificationSentAt DateTime?
+  emailSentAt        DateTime?
+  createdAt          DateTime               @default(now())
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, type, periodEndsAt, daysBefore])
+  @@index([createdAt])
+}
+
+model MembershipAdminAction {
+  id        String                    @id @default(uuid()) @db.Uuid
+  adminId   String                    @db.Uuid
+  userId    String                    @db.Uuid
+  action    MembershipAdminActionType
+  reason    String
+  details   Json?
+  createdAt DateTime                  @default(now())
+
+  admin User @relation("MembershipAdmin", fields: [adminId], references: [id], onDelete: Restrict)
+  user  User @relation("MembershipSubject", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([adminId, createdAt])
 }
 
 model Role {
@@ -371,7 +674,7 @@ model MusicianProfile {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([visibility])
+  @@index([visibility, createdAt, id])
 }
 
 model Organization {
@@ -404,6 +707,7 @@ model Organization {
   verifications OrganizationVerification[]
   opportunities Opportunity[]
   posts         Post[]
+  bookings      BookingRequest[]
 
   @@index([ownerId])
 }
@@ -440,6 +744,7 @@ model Profession {
   updatedAt   DateTime @updatedAt
 
   musicianProfiles MusicianProfession[]
+  opportunities    OpportunityProfession[]
 
   @@index([name])
 }
@@ -454,6 +759,7 @@ model Instrument {
   updatedAt   DateTime @updatedAt
 
   musicianProfiles MusicianInstrument[]
+  opportunities    OpportunityInstrument[]
 
   @@index([name])
 }
@@ -467,6 +773,7 @@ model Genre {
   updatedAt   DateTime @updatedAt
 
   musicianProfiles MusicianGenre[]
+  opportunities    OpportunityGenre[]
 
   @@index([name])
 }
@@ -497,6 +804,7 @@ model MusicianProfession {
 
   @@unique([userId, professionId])
   @@index([userId])
+  @@index([professionId, userId])
 }
 
 model MusicianInstrument {
@@ -512,6 +820,7 @@ model MusicianInstrument {
 
   @@unique([userId, instrumentId])
   @@index([userId])
+  @@index([instrumentId, userId])
 }
 
 model MusicianGenre {
@@ -525,6 +834,7 @@ model MusicianGenre {
 
   @@unique([userId, genreId])
   @@index([userId])
+  @@index([genreId, userId])
 }
 
 model MusicianAvailability {
@@ -648,6 +958,7 @@ model VerificationRecord {
 
   @@index([userId])
   @@index([status])
+  @@index([userId, status])
 }
 
 model VerificationDocument {
@@ -736,6 +1047,7 @@ model Post {
   @@index([authorId])
   @@index([communityId])
   @@index([organizationId])
+  @@index([createdAt])
 }
 
 model PostMedia {
@@ -780,6 +1092,7 @@ model PostReaction {
   user User @relation("PostReactions", fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([postId, userId])
+  @@index([createdAt])
 }
 
 model CommentReaction {
@@ -793,6 +1106,7 @@ model CommentReaction {
   user    User    @relation("CommentReactions", fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([commentId, userId])
+  @@index([createdAt])
 }
 
 model Poll {
@@ -845,12 +1159,14 @@ model PostReport {
   reporter User @relation("PostReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
 
   @@index([postId])
+  @@index([status, createdAt])
 }
 
 model Conversation {
   id        String           @id @default(uuid()) @db.Uuid
   type      ConversationType @default(Direct)
   title     String?
+  bookingId String?          @unique @db.Uuid
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
@@ -858,6 +1174,7 @@ model Conversation {
   messages      Message[]
   notifications Notification[]
   musicGroup    MusicGroup?
+  booking       BookingRequest?      @relation(fields: [bookingId], references: [id], onDelete: SetNull)
 }
 
 model ConversationMember {
@@ -890,6 +1207,7 @@ model Message {
 
   @@index([conversationId])
   @@index([senderId])
+  @@index([createdAt])
 }
 
 model MessageReceipt {
@@ -972,29 +1290,92 @@ model MusicGroupMember {
 }
 
 model Opportunity {
-  id             String    @id @default(uuid()) @db.Uuid
-  title          String
-  description    String?
-  organizerId    String    @db.Uuid
-  organizationId String?   @db.Uuid
-  location       String?
-  eventDate      DateTime?
-  startTime      DateTime?
-  endTime        DateTime?
-  deadline       DateTime?
-  budget         Decimal?
-  currency       String    @default("RWF")
-  status         String    @default("Open")
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id                 String                 @id @default(uuid()) @db.Uuid
+  title              String
+  description        String?
+  organizerId        String                 @db.Uuid
+  organizationId     String?                @db.Uuid
+  category           OpportunityCategory    @default(Other)
+  musicType          MusicOpportunityType   @default(Both)
+  visibility         OpportunityVisibility  @default(Public)
+  musiciansNeeded    Int                    @default(1)
+  requiredExperience SkillLevel?
+  requirements       String?
+  paymentType        OpportunityPaymentType @default(NotDisclosed)
+  location           String?
+  eventDate          DateTime?
+  startTime          DateTime?
+  endTime            DateTime?
+  deadline           DateTime?
+  budget             Decimal?
+  currency           String                 @default("RWF")
+  status             String                 @default("PendingApproval")
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
 
-  organizer    User                     @relation("OpportunityOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
-  organization Organization?            @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-  applications OpportunityApplication[]
-  savedBy      SavedOpportunity[]
+  organizer           User                           @relation("OpportunityOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  organization        Organization?                  @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  applications        OpportunityApplication[]
+  savedBy             SavedOpportunity[]
+  requiredInstruments OpportunityInstrument[]
+  requiredGenres      OpportunityGenre[]
+  requiredRoles       OpportunityProfession[]
+  moderationHistory   OpportunityModerationHistory[]
+  bookings            BookingRequest[]
 
-  @@index([organizerId])
-  @@index([organizationId])
+  @@index([organizerId, status])
+  @@index([organizationId, status])
+  @@index([status, createdAt])
+  @@index([category, status, createdAt])
+  @@index([musicType, status, createdAt])
+}
+
+model OpportunityInstrument {
+  opportunityId String @db.Uuid
+  instrumentId  String @db.Uuid
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  instrument  Instrument  @relation(fields: [instrumentId], references: [id], onDelete: Cascade)
+
+  @@id([opportunityId, instrumentId])
+  @@index([instrumentId, opportunityId])
+}
+
+model OpportunityGenre {
+  opportunityId String @db.Uuid
+  genreId       String @db.Uuid
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  genre       Genre       @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([opportunityId, genreId])
+  @@index([genreId, opportunityId])
+}
+
+model OpportunityProfession {
+  opportunityId String @db.Uuid
+  professionId  String @db.Uuid
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  profession  Profession  @relation(fields: [professionId], references: [id], onDelete: Cascade)
+
+  @@id([opportunityId, professionId])
+  @@index([professionId, opportunityId])
+}
+
+model OpportunityModerationHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  opportunityId String   @db.Uuid
+  moderatorId   String   @db.Uuid
+  status        String
+  notes         String?
+  createdAt     DateTime @default(now())
+
+  opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+  moderator   User        @relation("OpportunityModerationModerator", fields: [moderatorId], references: [id], onDelete: Restrict)
+
+  @@index([opportunityId, createdAt])
+  @@index([moderatorId, createdAt])
 }
 
 model OpportunityApplication {
@@ -1009,31 +1390,313 @@ model OpportunityApplication {
 
   opportunity Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
   applicant   User        @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  bookings    BookingRequest[]
+  activities  OpportunityApplicationActivity[]
+  recruiterNotes OpportunityApplicationNote[]
+  events      OpportunityApplicationEvent[]
+  informationRequests OpportunityInformationRequest[]
+  offers      OpportunityApplicationOffer[]
 
   @@unique([opportunityId, applicantId])
   @@index([applicantId, status])
+  @@index([opportunityId, status, appliedAt])
+  @@index([appliedAt])
+}
+
+model OpportunityApplicationActivity {
+  id            String                       @id @default(uuid()) @db.Uuid
+  applicationId String                       @db.Uuid
+  actorId       String                       @db.Uuid
+  kind          String
+  fromStatus    OpportunityApplicationStatus?
+  toStatus      OpportunityApplicationStatus?
+  message       String?
+  visibleToApplicant Boolean                 @default(true)
+  createdAt     DateTime                     @default(now())
+
+  application OpportunityApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  actor       User                   @relation("ApplicationActivityActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([toStatus, applicationId])
+}
+
+model OpportunityApplicationNote {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  authorId      String   @db.Uuid
+  content       String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application OpportunityApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  author      User                   @relation("ApplicationNoteAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, createdAt])
+}
+
+model OpportunityApplicationEvent {
+  id            String                 @id @default(uuid()) @db.Uuid
+  applicationId String                 @db.Uuid
+  createdById   String                 @db.Uuid
+  type          ApplicationEventType
+  status        ApplicationEventStatus @default(Invited)
+  title         String
+  message       String?
+  scheduledAt   DateTime
+  endsAt        DateTime?
+  location      String?
+  meetingUrl    String?
+  response      String?
+  respondedAt   DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  application OpportunityApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  createdBy   User                   @relation("ApplicationEventCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, scheduledAt])
+  @@index([status, scheduledAt])
+}
+
+model OpportunityInformationRequest {
+  id            String   @id @default(uuid()) @db.Uuid
+  applicationId String   @db.Uuid
+  requestedById String   @db.Uuid
+  question      String
+  answer        String?
+  status        String   @default("Pending")
+  previousStatus OpportunityApplicationStatus?
+  dueAt         DateTime?
+  answeredAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application OpportunityApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  requestedBy User                   @relation("ApplicationInformationRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, status, createdAt])
+}
+
+model OpportunityApplicationOffer {
+  id            String                 @id @default(uuid()) @db.Uuid
+  applicationId String                 @db.Uuid
+  createdById   String                 @db.Uuid
+  version       Int                    @default(1)
+  title         String
+  message       String?
+  amount        Decimal?               @db.Decimal(12, 2)
+  currency      String                 @default("RWF")
+  terms         String?
+  eventDate     DateTime?
+  expiresAt     DateTime?
+  status        ApplicationOfferStatus @default(Pending)
+  response      String?
+  respondedAt   DateTime?
+  bookingId     String?                @unique @db.Uuid
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  application OpportunityApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  createdBy   User                   @relation("ApplicationOfferCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  booking     BookingRequest?        @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@unique([applicationId, version])
+  @@index([applicationId, status, createdAt])
+  @@index([status, expiresAt])
 }
 
 model BookingRequest {
-  id          String        @id @default(uuid()) @db.Uuid
-  requesterId String        @db.Uuid
-  musicianId  String        @db.Uuid
-  eventTitle  String
-  description String?
-  eventDate   DateTime
-  location    String?
-  budget      Decimal?      @db.Decimal(12, 2)
-  currency    String        @default("RWF")
+  id              String        @id @default(uuid()) @db.Uuid
+  reference       String?       @unique
+  requesterId     String        @db.Uuid
+  musicianId      String        @db.Uuid
+  organizationId  String?       @db.Uuid
+  opportunityId   String?       @db.Uuid
+  applicationId   String?       @unique @db.Uuid
+  offerInitiatorId String?      @db.Uuid
+  direction       BookingDirection @default(DirectRequest)
+  title           String?
+  eventTitle      String
+  description     String?
+  eventDate       DateTime
+  startTime       DateTime?
+  endTime         DateTime?
+  location        String?
+  venueName       String?
+  venueAddress    String?
+  district        String?
+  durationMinutes Int?
+  budget          Decimal?      @db.Decimal(12, 2)
+  currency        String        @default("RWF")
+  depositAmount   Decimal?      @db.Decimal(12, 2)
+  paymentDueDate  DateTime?
+  transport       String?
+  accommodation   String?
+  technicalRequirements String?
+  dressCode       String?
+  additionalRequirements String?
+  responseDeadline DateTime?
   responseMessage String?
-  status      BookingStatus @default(Pending)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  paymentStatus   BookingPaymentStatus @default(NotPaid)
+  confirmedAt     DateTime?
+  agreedTermsVersion Int?
+  status          BookingStatus @default(Pending)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
-  requester User @relation("BookingRequester", fields: [requesterId], references: [id], onDelete: Cascade)
-  musician  User @relation("BookingMusician", fields: [musicianId], references: [id], onDelete: Cascade)
+  requester       User                      @relation("BookingRequester", fields: [requesterId], references: [id], onDelete: Restrict)
+  musician        User                      @relation("BookingMusician", fields: [musicianId], references: [id], onDelete: Restrict)
+  organization    Organization?             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  opportunity     Opportunity?              @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  application     OpportunityApplication?   @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  applicationOffer OpportunityApplicationOffer?
+  offerInitiator  User?                     @relation("BookingOfferInitiator", fields: [offerInitiatorId], references: [id], onDelete: SetNull)
+  termsVersions   BookingTermsVersion[]
+  statusHistory   BookingStatusHistory[]
+  payments        BookingPayment[]
+  cancellations   BookingCancellation[]
+  completions     BookingCompletion[]
+  disputes        BookingDispute[]
+  reviews         BookingReview[]
+  bookingConversation Conversation?
 
   @@index([requesterId, status, createdAt])
   @@index([musicianId, status, createdAt])
+  @@index([organizationId, status, eventDate])
+  @@index([opportunityId, status])
+  @@index([offerInitiatorId, createdAt])
+  @@index([musicianId, eventDate, status])
+  @@index([status, responseDeadline])
+  @@index([createdAt])
+}
+
+model BookingTermsVersion {
+  id            String            @id @default(uuid()) @db.Uuid
+  bookingId     String            @db.Uuid
+  version       Int
+  actorId       String            @db.Uuid
+  terms         Json
+  status        BookingTermsStatus @default(Pending)
+  respondedById String?           @db.Uuid
+  respondedAt   DateTime?
+  createdAt     DateTime          @default(now())
+
+  booking     BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  actor       User           @relation("BookingTermsActor", fields: [actorId], references: [id], onDelete: Restrict)
+  respondedBy User?          @relation("BookingTermsResponder", fields: [respondedById], references: [id], onDelete: SetNull)
+
+  @@unique([bookingId, version])
+  @@index([bookingId, createdAt])
+}
+
+model BookingStatusHistory {
+  id          String        @id @default(uuid()) @db.Uuid
+  bookingId   String        @db.Uuid
+  actorId     String        @db.Uuid
+  fromStatus  BookingStatus?
+  toStatus    BookingStatus
+  note        String?
+  createdAt   DateTime      @default(now())
+
+  booking BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  actor   User           @relation("BookingStatusActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+}
+
+model BookingPayment {
+  id                String              @id @default(uuid()) @db.Uuid
+  bookingId         String              @db.Uuid
+  recordedById      String              @db.Uuid
+  amount            Decimal             @db.Decimal(12, 2)
+  currency          String              @default("RWF")
+  status            BookingPaymentStatus @default(DepositPending)
+  method            String?
+  transactionReference String?
+  evidenceUrl       String?
+  notes             String?
+  verifiedAt        DateTime?
+  paidAt            DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  booking    BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  recordedBy User           @relation("BookingPaymentRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+}
+
+model BookingCancellation {
+  id          String   @id @default(uuid()) @db.Uuid
+  bookingId   String   @db.Uuid
+  actorId     String   @db.Uuid
+  reason      String
+  status      String   @default("Requested")
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  booking BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  actor   User           @relation("BookingCancellationActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+}
+
+model BookingCompletion {
+  id          String   @id @default(uuid()) @db.Uuid
+  bookingId   String   @db.Uuid
+  reporterId  String   @db.Uuid
+  status      String   @default("Pending")
+  note        String?
+  confirmedAt DateTime?
+  createdAt   DateTime @default(now())
+
+  booking  BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reporter User           @relation("BookingCompletionReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+}
+
+model BookingDispute {
+  id          String   @id @default(uuid()) @db.Uuid
+  bookingId   String   @db.Uuid
+  reporterId  String   @db.Uuid
+  category    String
+  description String
+  evidenceUrls String[] @default([])
+  status      String   @default("Open")
+  resolution  String?
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  booking  BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reporter User           @relation("BookingDisputeReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, status])
+}
+
+model BookingReview {
+  id                 String   @id @default(uuid()) @db.Uuid
+  bookingId          String   @db.Uuid
+  reviewerId         String   @db.Uuid
+  revieweeId         String   @db.Uuid
+  overallRating      Int
+  professionalism    Int?
+  communication      Int?
+  punctuality        Int?
+  performanceQuality Int?
+  feedback           String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  booking  BookingRequest @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reviewer User           @relation("BookingReviewAuthor", fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewee User           @relation("BookingReviewTarget", fields: [revieweeId], references: [id], onDelete: Restrict)
+
+  @@unique([bookingId, reviewerId])
+  @@index([revieweeId, createdAt])
 }
 
 model SavedOpportunity {

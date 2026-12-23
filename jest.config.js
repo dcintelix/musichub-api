@@ -4,7 +4,7 @@ module.exports = {
   testEnvironment: 'node',
   testRegex: '.*\.spec\.ts$',
   transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
+    '^.+\\.(t|j)s$': ['ts-jest', { tsconfig: { types: ['node', 'jest'] } }],
   },
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.d.ts'],
 };

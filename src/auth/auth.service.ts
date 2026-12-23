@@ -1,21 +1,23 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
   Logger,
   ServiceUnavailableException,
   UnauthorizedException,
-} from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
-import { JwtService } from '@nestjs/jwt';
-import * as argon2 from 'argon2';
-import { createHash, randomBytes, randomInt } from 'crypto';
-import { ConfigService } from '@nestjs/config';
-import { EmailService } from '../email/email.service';
-import { CommunitiesService } from '../communities/communities.service';
-import { normalizeEmail } from '../common/utils/normalize-email.util';
+} from "@nestjs/common";
+import { PrismaService } from "../prisma/prisma.service";
+import { JwtService } from "@nestjs/jwt";
+import * as argon2 from "argon2";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
+import { ConfigService } from "@nestjs/config";
+import { EmailService } from "../email/email.service";
+import { CommunitiesService } from "../communities/communities.service";
+import { normalizeEmail } from "../common/utils/normalize-email.util";
+import { MembershipService } from "../membership/membership.service";
 
 @Injectable()
 export class AuthService {
@@ -27,6 +29,7 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly emailService: EmailService,
     private readonly communitiesService: CommunitiesService,
+    private readonly membershipService: MembershipService,
   ) {}
 
   async register(input: {
@@ -35,18 +38,92 @@ export class AuthService {
     email: string;
     password: string;
     phone?: string;
-    accountType?: 'Musician' | 'EventOrganizer';
+    accountType?: "Musician" | "EventOrganizer";
   }) {
+    return this.registerAccount(input);
+  }
+
+  async registerAdmin(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) {
+    return this.registerAccount({ ...input, accountType: "Musician" }, "admin");
+  }
+
+  async bootstrapSuperAdmin(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+    bootstrapToken: string;
+  }) {
+    const configuredEmail = this.configService
+      .get<string>("SUPER_ADMIN_EMAIL")
+      ?.trim();
+    if (!configuredEmail) {
+      throw new ForbiddenException(
+        "Super-admin bootstrap is disabled. Configure SUPER_ADMIN_EMAIL first.",
+      );
+    }
+    if (normalizeEmail(input.email) !== normalizeEmail(configuredEmail)) {
+      throw new ForbiddenException(
+        "The email does not match the configured super-admin account.",
+      );
+    }
+    const configuredToken = this.configService
+      .get<string>("SUPER_ADMIN_BOOTSTRAP_TOKEN")
+      ?.trim();
+    if (!configuredToken || configuredToken.length < 32) {
+      throw new ForbiddenException(
+        "Super-admin bootstrap is disabled. Configure a 32-character SUPER_ADMIN_BOOTSTRAP_TOKEN.",
+      );
+    }
+    const expectedToken = Buffer.from(configuredToken);
+    const providedToken = Buffer.from(input.bootstrapToken);
+    if (
+      expectedToken.length !== providedToken.length ||
+      !timingSafeEqual(expectedToken, providedToken)
+    ) {
+      throw new ForbiddenException("The bootstrap token is invalid.");
+    }
+
+    return this.registerAccount(
+      {
+        fullName: input.fullName,
+        username: input.username,
+        email: input.email,
+        password: input.password,
+        accountType: "Musician",
+      },
+      "super_admin",
+    );
+  }
+
+  private async registerAccount(
+    input: {
+      fullName: string;
+      username: string;
+      email: string;
+      password: string;
+      phone?: string;
+      accountType?: "Musician" | "EventOrganizer";
+    },
+    roleName?: "admin" | "super_admin",
+  ) {
     const fullName = input.fullName.trim();
     const username = input.username.trim();
     const email = normalizeEmail(input.email);
 
     if (!fullName || !username || !email || !input.password) {
-      throw new BadRequestException('All required fields must be provided.');
+      throw new BadRequestException("All required fields must be provided.");
     }
 
     if (input.password.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters long.');
+      throw new BadRequestException(
+        "Password must be at least 8 characters long.",
+      );
     }
 
     const existingUser = await this.prisma.user.findFirst({
@@ -57,31 +134,63 @@ export class AuthService {
 
     if (existingUser) {
       if (existingUser.email === email) {
-        throw new ConflictException('Email already registered.');
+        throw new ConflictException("Email already registered.");
       }
-      throw new ConflictException('Username already taken.');
+      throw new ConflictException("Username already taken.");
     }
 
     const passwordHash = await argon2.hash(input.password);
-    const user = await this.prisma.user.create({
-      data: {
-        fullName,
-        username,
-        email,
-        phone: input.phone?.trim() || null,
-        passwordHash,
-        status: 'PendingVerification',
-        accountType: input.accountType ?? 'Musician',
-        accountTypeSelectedAt: new Date(),
-        onboardingStep: 1,
-      },
-    });
+    const userData = {
+      fullName,
+      username,
+      email,
+      phone: input.phone?.trim() || null,
+      passwordHash,
+      status: "PendingVerification" as const,
+      accountType: input.accountType ?? "Musician",
+      accountTypeSelectedAt: new Date(),
+      onboardingStep: 1,
+    };
+    const user = roleName
+      ? await this.prisma.$transaction(async (transaction) => {
+          const role = await transaction.role.findUnique({
+            where: { name: roleName },
+            select: { id: true },
+          });
+          if (!role) {
+            throw new BadRequestException(
+              "The requested role is not initialized. Run the backend seed command first.",
+            );
+          }
+          if (roleName === "super_admin") {
+            const existingSuperAdmin = await transaction.userRole.findFirst({
+              where: { roleId: role.id },
+              select: { id: true },
+            });
+            if (existingSuperAdmin) {
+              throw new ConflictException(
+                "Super-admin bootstrap has already been completed.",
+              );
+            }
+          }
+          const createdUser = await transaction.user.create({ data: userData });
+          await transaction.userRole.create({
+            data: { userId: createdUser.id, roleId: role.id },
+          });
+          return createdUser;
+        })
+      : await this.prisma.user.create({ data: userData });
 
     this.logger.log(`REGISTER_CREATED userId=${user.id}`);
-    await this.createAndSendVerificationCode(user.id, user.email, user.fullName);
+    await this.createAndSendVerificationCode(
+      user.id,
+      user.email,
+      user.fullName,
+    );
 
     return {
       verificationRequired: true,
+      ...(roleName ? { role: roleName } : {}),
       user: {
         id: user.id,
         fullName: user.fullName,
@@ -94,7 +203,7 @@ export class AuthService {
   }
 
   async login(input: { email: string; password: string }) {
-    this.logger.debug('LOGIN_ATTEMPT');
+    this.logger.debug("LOGIN_ATTEMPT");
     const email = normalizeEmail(input.email);
     const user = await this.prisma.user.findUnique({
       where: { email },
@@ -104,24 +213,35 @@ export class AuthService {
     });
 
     if (!user) {
-      this.logger.warn('LOGIN_REJECTED reason=account_not_found');
-      throw new UnauthorizedException('Invalid credentials.');
+      this.logger.warn("LOGIN_REJECTED reason=account_not_found");
+      throw new UnauthorizedException("Invalid credentials.");
     }
 
-    if (user.status !== 'Active') {
-      this.logger.warn(`LOGIN_REJECTED reason=account_not_active userId=${user.id} status=${user.status}`);
-      throw new UnauthorizedException('Account is not active.');
+    if (!["Active", "PendingActivation"].includes(user.status)) {
+      this.logger.warn(
+        `LOGIN_REJECTED reason=account_not_active userId=${user.id} status=${user.status}`,
+      );
+      throw new UnauthorizedException("Account is not active.");
     }
 
-    const passwordValid = await argon2.verify(user.passwordHash, input.password);
+    const passwordValid = await argon2.verify(
+      user.passwordHash,
+      input.password,
+    );
     if (!passwordValid) {
-      this.logger.warn(`LOGIN_REJECTED reason=password_mismatch userId=${user.id}`);
-      throw new UnauthorizedException('Invalid credentials.');
+      this.logger.warn(
+        `LOGIN_REJECTED reason=password_mismatch userId=${user.id}`,
+      );
+      throw new UnauthorizedException("Invalid credentials.");
     }
 
     this.logger.debug(`LOGIN_CREDENTIALS_VALID userId=${user.id}`);
-    const communityId = await this.communitiesService.ensureDefaultCommunity(user.id);
-    this.logger.debug(`LOGIN_COMMUNITY_READY userId=${user.id} communityId=${communityId}`);
+    const communityId = await this.communitiesService.ensureDefaultCommunity(
+      user.id,
+    );
+    this.logger.debug(
+      `LOGIN_COMMUNITY_READY userId=${user.id} communityId=${communityId}`,
+    );
 
     const accessToken = this.jwtService.sign({
       sub: user.id,
@@ -130,13 +250,13 @@ export class AuthService {
       roles: user.roles.map(({ role }) => role.name),
     });
 
-    const refreshToken = randomBytes(32).toString('hex');
+    const refreshToken = randomBytes(32).toString("hex");
     const refreshExpiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7);
 
     await this.prisma.refreshToken.create({
       data: {
         userId: user.id,
-        tokenHash: createHash('sha256').update(refreshToken).digest('hex'),
+        tokenHash: createHash("sha256").update(refreshToken).digest("hex"),
         expiresAt: refreshExpiresAt,
       },
     });
@@ -168,14 +288,21 @@ export class AuthService {
     const record = user
       ? await this.prisma.emailVerificationToken.findFirst({
           where: { userId: user.id, usedAt: null },
-          orderBy: { createdAt: 'desc' },
+          orderBy: { createdAt: "desc" },
         })
       : null;
 
-    if (!user || user.status !== 'PendingVerification' || !record ||
-      record.expiresAt < new Date() || !(await argon2.verify(record.tokenHash, otp))) {
-      this.logger.warn(`EMAIL_VERIFICATION_REJECTED reason=invalid_or_expired userId=${user?.id ?? 'unknown'}`);
-      throw new BadRequestException('Verification code is invalid or expired.');
+    if (
+      !user ||
+      user.status !== "PendingVerification" ||
+      !record ||
+      record.expiresAt < new Date() ||
+      !(await argon2.verify(record.tokenHash, otp))
+    ) {
+      this.logger.warn(
+        `EMAIL_VERIFICATION_REJECTED reason=invalid_or_expired userId=${user?.id ?? "unknown"}`,
+      );
+      throw new BadRequestException("Verification code is invalid or expired.");
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -186,9 +313,8 @@ export class AuthService {
 
       await tx.user.update({
         where: { id: user.id },
-        data: { status: 'Active', emailVerifiedAt: new Date() },
+        data: { status: "PendingActivation", emailVerifiedAt: new Date() },
       });
-
     });
     await this.communitiesService.ensureDefaultCommunity(user.id);
 
@@ -201,11 +327,15 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email } });
 
     if (!user) {
-      throw new BadRequestException('No account is registered with this email address.');
+      throw new BadRequestException(
+        "No account is registered with this email address.",
+      );
     }
 
-    if (user.status !== 'PendingVerification') {
-      throw new BadRequestException('This email is already verified or the account cannot be verified.');
+    if (user.status !== "PendingVerification") {
+      throw new BadRequestException(
+        "This email is already verified or the account cannot be verified.",
+      );
     }
 
     const recentToken = await this.prisma.emailVerificationToken.findFirst({
@@ -214,17 +344,21 @@ export class AuthService {
         usedAt: null,
         createdAt: { gte: new Date(Date.now() - 60_000) },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
 
     if (recentToken) {
       throw new HttpException(
-        'Please wait a minute before requesting another code.',
+        "Please wait a minute before requesting another code.",
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    await this.createAndSendVerificationCode(user.id, user.email, user.fullName);
+    await this.createAndSendVerificationCode(
+      user.id,
+      user.email,
+      user.fullName,
+    );
     this.logger.log(`VERIFICATION_CODE_RESENT userId=${user.id}`);
     return { success: true };
   }
@@ -233,7 +367,7 @@ export class AuthService {
     const email = normalizeEmail(emailInput);
     const user = await this.prisma.user.findUnique({ where: { email } });
 
-    if (!user || user.status !== 'Active') {
+    if (!user || user.status !== "Active") {
       return { success: true };
     }
 
@@ -243,15 +377,15 @@ export class AuthService {
         usedAt: null,
         createdAt: { gte: new Date(Date.now() - 60_000) },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
 
     if (recentToken) {
       return { success: true };
     }
 
-    const token = randomBytes(32).toString('hex');
-    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const token = randomBytes(32).toString("hex");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
     const record = await this.prisma.passwordResetToken.create({
       data: {
         userId: user.id,
@@ -261,9 +395,13 @@ export class AuthService {
     });
 
     try {
-      await this.emailService.sendPasswordResetEmail(user.email, user.fullName, token);
+      await this.emailService.sendPasswordResetEmail(
+        user.email,
+        user.fullName,
+        token,
+      );
     } catch (error) {
-      this.logDeliveryFailure('PASSWORD_RESET_EMAIL', user.id, error);
+      this.logDeliveryFailure("PASSWORD_RESET_EMAIL", user.id, error);
       await this.prisma.passwordResetToken.update({
         where: { id: record.id },
         data: { usedAt: new Date() },
@@ -271,7 +409,9 @@ export class AuthService {
       if (error instanceof ServiceUnavailableException) {
         throw error;
       }
-      throw new ServiceUnavailableException('Could not send the password reset email. Please try again.');
+      throw new ServiceUnavailableException(
+        "Could not send the password reset email. Please try again.",
+      );
     }
 
     await this.prisma.passwordResetToken.updateMany({
@@ -285,10 +425,12 @@ export class AuthService {
 
   async resetPassword(token: string, password: string) {
     if (password.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters long.');
+      throw new BadRequestException(
+        "Password must be at least 8 characters long.",
+      );
     }
 
-    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const tokenHash = createHash("sha256").update(token).digest("hex");
     const now = new Date();
     const passwordHash = await argon2.hash(password);
 
@@ -297,7 +439,9 @@ export class AuthService {
         where: { tokenHash, usedAt: null, expiresAt: { gt: now } },
       });
       if (!record) {
-        throw new BadRequestException('Password reset link is invalid or expired.');
+        throw new BadRequestException(
+          "Password reset link is invalid or expired.",
+        );
       }
 
       const consumed = await tx.passwordResetToken.updateMany({
@@ -305,7 +449,9 @@ export class AuthService {
         data: { usedAt: now },
       });
       if (consumed.count !== 1) {
-        throw new BadRequestException('Password reset link is invalid or expired.');
+        throw new BadRequestException(
+          "Password reset link is invalid or expired.",
+        );
       }
 
       await tx.user.update({
@@ -324,14 +470,17 @@ export class AuthService {
         where: { userId: record.userId, revokedAt: null },
         data: { revokedAt: now },
       });
-
     });
 
-    this.logger.log('PASSWORD_RESET_SUCCESS');
+    this.logger.log("PASSWORD_RESET_SUCCESS");
     return { success: true };
   }
 
-  private async createAndSendVerificationCode(userId: string, email: string, fullName: string) {
+  private async createAndSendVerificationCode(
+    userId: string,
+    email: string,
+    fullName: string,
+  ) {
     const otp = randomInt(100_000, 1_000_000).toString();
     const tokenHash = await argon2.hash(otp);
     const expiresAt = new Date(Date.now() + 5 * 60_000);
@@ -342,7 +491,7 @@ export class AuthService {
     try {
       await this.emailService.sendVerificationCode(email, fullName, otp);
     } catch (error) {
-      this.logDeliveryFailure('VERIFICATION_EMAIL', userId, error);
+      this.logDeliveryFailure("VERIFICATION_EMAIL", userId, error);
       await this.prisma.emailVerificationToken.update({
         where: { id: record.id },
         data: { usedAt: new Date() },
@@ -350,7 +499,9 @@ export class AuthService {
       if (error instanceof ServiceUnavailableException) {
         throw error;
       }
-      throw new ServiceUnavailableException('Could not send the verification code. Please try again.');
+      throw new ServiceUnavailableException(
+        "Could not send the verification code. Please try again.",
+      );
     }
 
     await this.prisma.emailVerificationToken.updateMany({
@@ -361,7 +512,7 @@ export class AuthService {
   }
 
   async refresh(token: string) {
-    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const tokenHash = createHash("sha256").update(token).digest("hex");
     let record = await this.prisma.refreshToken.findFirst({
       where: { tokenHash, revokedAt: null },
       include: { user: { include: { roles: { include: { role: true } } } } },
@@ -369,7 +520,7 @@ export class AuthService {
 
     if (!record) {
       const legacyRecords = await this.prisma.refreshToken.findMany({
-        where: { revokedAt: null, tokenHash: { startsWith: '$argon2' } },
+        where: { revokedAt: null, tokenHash: { startsWith: "$argon2" } },
         include: { user: { include: { roles: { include: { role: true } } } } },
       });
 
@@ -382,8 +533,8 @@ export class AuthService {
     }
 
     if (!record || record.expiresAt < new Date()) {
-      this.logger.warn('REFRESH_REJECTED reason=invalid_or_expired');
-      throw new UnauthorizedException('Refresh token is invalid or expired.');
+      this.logger.warn("REFRESH_REJECTED reason=invalid_or_expired");
+      throw new UnauthorizedException("Refresh token is invalid or expired.");
     }
 
     const newAccessToken = this.jwtService.sign({
@@ -393,21 +544,23 @@ export class AuthService {
       roles: record.user.roles.map(({ role }) => role.name),
     });
 
-    const newRefreshToken = randomBytes(32).toString('hex');
+    const newRefreshToken = randomBytes(32).toString("hex");
 
     await this.prisma.$transaction(async (tx) => {
       await tx.refreshToken.update({
         where: { id: record.id },
         data: {
           revokedAt: new Date(),
-          replacedByTokenHash: createHash('sha256').update(newRefreshToken).digest('hex'),
+          replacedByTokenHash: createHash("sha256")
+            .update(newRefreshToken)
+            .digest("hex"),
         },
       });
 
       await tx.refreshToken.create({
         data: {
           userId: record.userId,
-          tokenHash: createHash('sha256').update(newRefreshToken).digest('hex'),
+          tokenHash: createHash("sha256").update(newRefreshToken).digest("hex"),
           expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24 * 7),
         },
       });
@@ -426,8 +579,11 @@ export class AuthService {
       include: {
         roles: { include: { role: true } },
         profile: true,
+        membership: {
+          include: { plan: true },
+        },
         organizationMemberships: {
-          where: { status: 'Active' },
+          where: { status: "Active" },
           select: {
             role: true,
             status: true,
@@ -458,7 +614,7 @@ export class AuthService {
 
     if (!user) {
       this.logger.warn(`AUTH_ME_USER_NOT_FOUND userId=${userId}`);
-      throw new BadRequestException('User not found.');
+      throw new BadRequestException("User not found.");
     }
 
     return {
@@ -471,24 +627,42 @@ export class AuthService {
       avatarMediaId: user.avatarMediaId,
       avatarUrl: user.avatarUrl,
       status: user.status,
+      accountActivated: user.activatedAt !== null,
+      activatedAt: user.activatedAt,
+      activationPaymentReference: user.activationPaymentReference,
+      membership: user.membership
+        ? {
+            status: user.membership.status,
+            trialEndsAt: user.membership.trialEndsAt,
+            currentPeriodEndsAt: user.membership.currentPeriodEndsAt,
+            legacyAccess: user.membership.legacyAccess,
+          }
+        : null,
       roles: user.roles.map(({ role }) => role.name),
       profile: user.profile,
       organizationMemberships: user.organizationMemberships,
       availablePublishingIdentities: [
-        { type: 'Personal', id: user.id, name: user.fullName },
+        { type: "Personal", id: user.id, name: user.fullName },
         ...new Map(
           [
             ...user.ownedOrganizations
-              .filter((organization) => organization.isActive && organization.isPublished)
-              .map((organization) => [organization, 'Owner'] as const),
+              .filter(
+                (organization) =>
+                  organization.isActive && organization.isPublished,
+              )
+              .map((organization) => [organization, "Owner"] as const),
             ...user.organizationMemberships
-              .filter(({ role, organization }) =>
-                ['Owner', 'Admin', 'Manager'].includes(role) && organization.isActive && organization.isPublished)
+              .filter(
+                ({ role, organization }) =>
+                  ["Owner", "Admin", "Manager"].includes(role) &&
+                  organization.isActive &&
+                  organization.isPublished,
+              )
               .map(({ organization, role }) => [organization, role] as const),
           ].map(([organization, role]) => [
             organization.id,
             {
-              type: 'Organization',
+              type: "Organization",
               id: organization.id,
               name: organization.name,
               logoUrl: organization.logoUrl,
@@ -501,8 +675,10 @@ export class AuthService {
       accountTypeSelected: user.accountTypeSelectedAt !== null,
       onboardingStep: user.onboardingStep,
       onboardingStatus: user.onboardingCompletedAt
-        ? 'COMPLETED'
-        : user.onboardingStep > 1 ? 'IN_PROGRESS' : 'NOT_STARTED',
+        ? "COMPLETED"
+        : user.onboardingStep > 1
+          ? "IN_PROGRESS"
+          : "NOT_STARTED",
       onboardingCompleted: user.onboardingCompletedAt !== null,
     };
   }
@@ -510,15 +686,24 @@ export class AuthService {
   async updateOnboardingProgress(userId: string, step: number) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { onboardingStep: true, onboardingCompletedAt: true, accountTypeSelectedAt: true },
+      select: {
+        onboardingStep: true,
+        onboardingCompletedAt: true,
+        accountTypeSelectedAt: true,
+      },
     });
-    if (!user) throw new BadRequestException('User not found.');
+    if (!user) throw new BadRequestException("User not found.");
     if (!user.accountTypeSelectedAt) {
-      throw new BadRequestException('Select your account type before continuing onboarding.');
+      throw new BadRequestException(
+        "Select your account type before continuing onboarding.",
+      );
     }
-    if (user.onboardingCompletedAt) return { step: 4, onboardingCompleted: true };
+    if (user.onboardingCompletedAt)
+      return { step: 4, onboardingCompleted: true };
     if (step > user.onboardingStep + 1) {
-      throw new BadRequestException('Complete the current onboarding step before moving ahead.');
+      throw new BadRequestException(
+        "Complete the current onboarding step before moving ahead.",
+      );
     }
 
     await this.prisma.user.update({
@@ -528,22 +713,31 @@ export class AuthService {
     return { step, onboardingCompleted: false };
   }
 
-  async selectAccountType(userId: string, accountType: 'Musician' | 'EventOrganizer') {
+  async selectAccountType(
+    userId: string,
+    accountType: "Musician" | "EventOrganizer",
+  ) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { emailVerifiedAt: true, onboardingCompletedAt: true },
     });
-    if (!user) throw new BadRequestException('User not found.');
+    if (!user) throw new BadRequestException("User not found.");
     if (!user.emailVerifiedAt) {
-      throw new BadRequestException('Verify your account email before choosing an account type.');
+      throw new BadRequestException(
+        "Verify your account email before choosing an account type.",
+      );
     }
     if (user.onboardingCompletedAt) {
-      throw new ConflictException('Your onboarding is already complete.');
+      throw new ConflictException("Your onboarding is already complete.");
     }
 
     await this.prisma.user.update({
       where: { id: userId },
-      data: { accountType, accountTypeSelectedAt: new Date(), onboardingStep: 1 },
+      data: {
+        accountType,
+        accountTypeSelectedAt: new Date(),
+        onboardingStep: 1,
+      },
     });
     return { accountType, accountTypeSelected: true, onboardingStep: 1 };
   }
@@ -562,37 +756,55 @@ export class AuthService {
         onboardingCompletedAt: true,
       },
     });
-    if (!user) throw new BadRequestException('User not found.');
-    if (user.onboardingCompletedAt) return { onboardingCompleted: true };
+    if (!user) throw new BadRequestException("User not found.");
+    if (user.onboardingCompletedAt) {
+      await this.membershipService.activateAccount(userId);
+      return { onboardingCompleted: true };
+    }
     if (!user.accountTypeSelectedAt) {
-      throw new BadRequestException('Select your account type before completing onboarding.');
+      throw new BadRequestException(
+        "Select your account type before completing onboarding.",
+      );
     }
     if (!user.emailVerifiedAt) {
-      throw new BadRequestException('Verify your account email before completing onboarding.');
+      throw new BadRequestException(
+        "Verify your account email before completing onboarding.",
+      );
     }
     if (!user.fullName.trim() || !user.phone?.trim()) {
-      throw new BadRequestException('Add your full name and phone number before continuing.');
+      throw new BadRequestException(
+        "Add your full name and phone number before continuing.",
+      );
     }
 
-    if (user.accountType === 'EventOrganizer') {
+    if (user.accountType === "EventOrganizer") {
       const organization = await this.prisma.organization.findFirst({
         where: { ownerId: userId, isActive: true },
         include: {
           members: {
-            where: { userId, status: 'Active', role: 'Owner' },
+            where: { userId, status: "Active", role: "Owner" },
             select: { title: true, authorizationConfirmedAt: true },
             take: 1,
           },
         },
       });
-      if (!organization || !organization.name.trim() || !organization.type?.trim() ||
-        !organization.description?.trim() || !organization.logoUrl?.trim() ||
-        !organization.country?.trim() || !organization.city?.trim() ||
-        !organization.email?.trim() || !organization.phone?.trim() ||
+      if (
+        !organization ||
+        !organization.name.trim() ||
+        !organization.type?.trim() ||
+        !organization.description?.trim() ||
+        !organization.logoUrl?.trim() ||
+        !organization.country?.trim() ||
+        !organization.city?.trim() ||
+        !organization.email?.trim() ||
+        !organization.phone?.trim() ||
         organization.email !== user.email ||
         !organization.members[0]?.title?.trim() ||
-        !organization.members[0]?.authorizationConfirmedAt) {
-        throw new BadRequestException('Complete the required organization and owner information before continuing.');
+        !organization.members[0]?.authorizationConfirmedAt
+      ) {
+        throw new BadRequestException(
+          "Complete the required organization and owner information before continuing.",
+        );
       }
       await this.prisma.$transaction([
         this.prisma.organization.update({
@@ -605,33 +817,42 @@ export class AuthService {
         }),
       ]);
     } else {
-      const [profile, professionsCount, genresCount, avatar] = await Promise.all([
-        this.prisma.musicianProfile.findUnique({ where: { userId } }),
-        this.prisma.musicianProfession.count({ where: { userId } }),
-        this.prisma.musicianGenre.count({ where: { userId } }),
-        user.avatarMediaId
-          ? this.prisma.mediaAsset.findFirst({
-              where: {
-                id: user.avatarMediaId,
-                ownerId: userId,
-                category: 'Avatar',
-                uploadStatus: 'Uploaded',
-                deletedAt: null,
-              },
-              select: { id: true },
-            })
-          : Promise.resolve(null),
-      ]);
-      if (!avatar || !profile || !profile.biography?.trim() ||
-        !profile.city?.trim() || !profile.country?.trim() || professionsCount === 0 ||
-        (genresCount === 0 && profile.customGenres.length === 0)) {
-        throw new BadRequestException('Add a profile photo, professional biography, location, at least one profession, and at least one genre before continuing.');
+      const [profile, professionsCount, genresCount, avatar] =
+        await Promise.all([
+          this.prisma.musicianProfile.findUnique({ where: { userId } }),
+          this.prisma.musicianProfession.count({ where: { userId } }),
+          this.prisma.musicianGenre.count({ where: { userId } }),
+          user.avatarMediaId
+            ? this.prisma.mediaAsset.findFirst({
+                where: {
+                  id: user.avatarMediaId,
+                  ownerId: userId,
+                  category: "Avatar",
+                  uploadStatus: "Uploaded",
+                  deletedAt: null,
+                },
+                select: { id: true },
+              })
+            : Promise.resolve(null),
+        ]);
+      if (
+        !avatar ||
+        !profile ||
+        !profile.biography?.trim() ||
+        !profile.city?.trim() ||
+        !profile.country?.trim() ||
+        professionsCount === 0 ||
+        (genresCount === 0 && profile.customGenres.length === 0)
+      ) {
+        throw new BadRequestException(
+          "Add a profile photo, professional biography, location, at least one profession, and at least one genre before continuing.",
+        );
       }
 
       await this.prisma.$transaction([
         this.prisma.musicianProfile.update({
           where: { userId },
-          data: { visibility: 'Public' },
+          data: { visibility: "Public" },
         }),
         this.prisma.user.update({
           where: { id: userId },
@@ -639,11 +860,18 @@ export class AuthService {
         }),
       ]);
     }
+    await this.membershipService.activateAccount(userId);
     return { onboardingCompleted: true };
   }
 
-  private logDeliveryFailure(operation: string, userId: string, error: unknown) {
+  private logDeliveryFailure(
+    operation: string,
+    userId: string,
+    error: unknown,
+  ) {
     const errorType = error instanceof Error ? error.name : typeof error;
-    this.logger.error(`${operation}_FAILED userId=${userId} errorType=${errorType}`);
+    this.logger.error(
+      `${operation}_FAILED userId=${userId} errorType=${errorType}`,
+    );
   }
 }

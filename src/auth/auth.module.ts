@@ -7,6 +7,7 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { EmailModule } from '../email/email.module';
 import { CommunitiesModule } from '../communities/communities.module';
+import { MembershipModule } from '../membership/membership.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { CommunitiesModule } from '../communities/communities.module';
     }),
     EmailModule,
     CommunitiesModule,
+    MembershipModule,
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

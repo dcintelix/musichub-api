@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuthService } from '../auth/auth.service';
 
 const publicUserFields = {
   id: true,
@@ -12,7 +13,19 @@ const publicUserFields = {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authService: AuthService,
+  ) {}
+
+  async createAdminAccount(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) {
+    return this.authService.registerAdmin(input);
+  }
 
   async updateOnboardingIdentity(
     userId: string,
@@ -183,7 +196,19 @@ export class UsersService {
 
   async listSavedOpportunities(userId: string) {
     return this.prisma.savedOpportunity.findMany({
-      where: { userId },
+      where: {
+        userId,
+        opportunity: {
+          is: {
+            status: 'Open',
+            visibility: 'Public',
+            OR: [
+              { organizationId: null },
+              { organization: { is: { isActive: true, isPublished: true } } },
+            ],
+          },
+        },
+      },
       select: {
         id: true,
         createdAt: true,
@@ -200,8 +225,16 @@ export class UsersService {
   }
 
   async saveOpportunity(userId: string, opportunityId: string) {
-    const opportunity = await this.prisma.opportunity.findUnique({
-      where: { id: opportunityId },
+    const opportunity = await this.prisma.opportunity.findFirst({
+      where: {
+        id: opportunityId,
+        status: 'Open',
+        visibility: 'Public',
+        OR: [
+          { organizationId: null },
+          { organization: { is: { isActive: true, isPublished: true } } },
+        ],
+      },
       select: { id: true },
     });
     if (!opportunity) {

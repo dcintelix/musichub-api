@@ -24,6 +24,8 @@ import { OpportunitiesModule } from './opportunities/opportunities.module';
 import { ChatModule } from './chat/chat.module';
 import { LandingPageModule } from './public/landing-page.module';
 import { BookingsModule } from './bookings/bookings.module';
+import { MembershipModule } from './membership/membership.module';
+import { AdminAnalyticsModule } from './admin-analytics/admin-analytics.module';
 
 @Module({
   imports: [
@@ -55,6 +57,8 @@ import { BookingsModule } from './bookings/bookings.module';
     ChatModule,
     LandingPageModule,
     BookingsModule,
+    MembershipModule,
+    AdminAnalyticsModule,
   ],
   controllers: [],
   providers: [],

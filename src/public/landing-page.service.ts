@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { OpportunityVisibility } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -33,6 +34,7 @@ export class LandingPageService {
     };
     const activeOpportunityWhere = {
       status: 'Open',
+      visibility: OpportunityVisibility.Public,
       AND: [
         { OR: [{ deadline: null }, { deadline: { gte: now } }] },
         { OR: [{ eventDate: null }, { eventDate: { gte: now } }] },

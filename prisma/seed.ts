@@ -4,8 +4,8 @@ const prisma = new PrismaClient();
 
 async function main() {
   const roles = [
-    { name: 'super_admin', description: 'Platform super administrator' },
     { name: 'admin', description: 'Platform administrator' },
+    { name: 'super_admin', description: 'Super administrator with full platform access' },
     { name: 'moderator', description: 'Community moderator' },
     { name: 'member', description: 'Standard platform member' },
   ];
@@ -16,6 +16,32 @@ async function main() {
       update: {},
       create: role,
     });
+  }
+
+  const superAdminEmail = process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+  if (superAdminEmail) {
+    const superAdmin = await prisma.user.findFirst({
+      where: { email: superAdminEmail, deletedAt: null },
+      select: { id: true },
+    });
+    if (!superAdmin) {
+      throw new Error('SUPER_ADMIN_EMAIL must match an existing, non-deleted account before seeding.');
+    }
+
+    const role = await prisma.role.findUnique({
+      where: { name: 'super_admin' },
+      select: { id: true },
+    });
+    if (!role) {
+      throw new Error('The super_admin role could not be initialized.');
+    }
+
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: superAdmin.id, roleId: role.id } },
+      create: { userId: superAdmin.id, roleId: role.id },
+      update: {},
+    });
+    console.log('Configured super-admin account role.');
   }
 
   const permissions = [

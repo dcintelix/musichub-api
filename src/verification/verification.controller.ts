@@ -1,19 +1,33 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { RolesGuard } from '../common/guards/roles.guard';
 import { User } from '../users/user.entity';
 import { VerificationService } from './verification.service';
 
 class CreateVerificationDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
   type!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
   notes?: string;
 }
 
 class ReviewVerificationDto {
+  @IsIn(['Approved', 'Rejected'])
   status!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
   notes?: string;
-  reviewedBy?: string;
 }
 
 @ApiTags('verification')
@@ -36,9 +50,14 @@ export class VerificationController {
   }
 
   @Post(':recordId/review')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @ApiBearerAuth()
-  async review(@Param('recordId') recordId: string, @Body() dto: ReviewVerificationDto) {
-    return this.verificationService.review(recordId, dto);
+  @Roles('admin', 'super_admin')
+  async review(
+    @Param('recordId') recordId: string,
+    @Body() dto: ReviewVerificationDto,
+    @CurrentUser() reviewer: User,
+  ) {
+    return this.verificationService.review(recordId, dto, reviewer.id);
   }
 }
