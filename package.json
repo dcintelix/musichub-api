@@ -4,10 +4,10 @@
   "private": true,
   "description": " backend built with NestJS and Prisma.",
   "scripts": {
-    "build": "prisma generate && tsc --build --path tsconfig.build.json",
+    "build": "prisma generate && tsc --build tsconfig.build.json",
     "format": "prettier --write \"src/**/*.ts\" \"prisma/**/*.ts\"",
-    "start:prod": "node dist/main",
-    "start": "node dist/main",
+    "start:prod": "node dist/main.js",
+    "start": "node dist/main.js",
         "dev": "node --loader ts-node/esm src/main.ts",
         "start:debug": "node --inspect-brk --loader ts-node/esm src/main.ts",
     "lint": "eslint . --ext .ts",
